@@ -13,7 +13,7 @@ Developer: **Suraj Kumar** · surajkumar805122@gmail.com
 - Always asks "haan?" before a call or WhatsApp message.
 - Call a contact, open a WhatsApp chat with the message already typed, play on YouTube, search on Spotify, open any app, set an alarm.
 - Speaks the result ("हो गया...") or tells the user which button to press when a step needs their finger.
-- Settings: assistant name (Vaani / Jarvis / Suraj / Laxmi / Mitra / Sakhi / custom), male or female style, voice, speed, nicknames.
+- Settings: assistant name (Vaani / Jarvis / Suraj / Mitra / Sakhi / custom), male or female style, voice, speed, nicknames.
 - About screen with developer name and email.
 
 Not yet: WhatsApp auto-send / video calls and reading what is on another app's screen, such as a gold rate (both need AccessibilityService, Step 3), reading incoming messages, emergency button, wake word.

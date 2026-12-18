@@ -55,7 +55,17 @@ class VaaniAccessibilityService : AccessibilityService() {
 
     // ------------------------------------------------------------ the screen
 
-    fun currentPackage(): String? = rootInActiveWindow?.packageName?.toString()
+    /** The front window; falls back to any other app's window if the active one is not available. */
+    private fun frontRoot(): AccessibilityNodeInfo? {
+        rootInActiveWindow?.let { return it }
+        return try {
+            windows.asSequence().mapNotNull { it.root }.firstOrNull { it.packageName?.toString() != packageName }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun currentPackage(): String? = frontRoot()?.packageName?.toString()
 
     /** Waits until one of [packages] is in front. */
     fun waitForPackage(packages: Set<String>, timeoutMs: Long): Boolean {
@@ -70,7 +80,7 @@ class VaaniAccessibilityService : AccessibilityService() {
 
     /** All visible text (and content descriptions) of the front window, top to bottom. */
     fun screenText(maxChars: Int): String {
-        val root = rootInActiveWindow ?: return ""
+        val root = frontRoot() ?: return ""
         val sb = StringBuilder()
         var last = ""
         fun visit(n: AccessibilityNodeInfo?, depth: Int) {
@@ -89,7 +99,7 @@ class VaaniAccessibilityService : AccessibilityService() {
     }
 
     fun scrollForward(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = frontRoot() ?: return false
         var done = false
         fun visit(n: AccessibilityNodeInfo?, depth: Int) {
             if (n == null || done || depth > MAX_DEPTH) return
@@ -113,7 +123,7 @@ class VaaniAccessibilityService : AccessibilityService() {
 
     /** Presses a view by its resource id, e.g. "com.whatsapp:id/send". */
     fun clickViewId(ids: List<String>): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = frontRoot() ?: return false
         if (isProtectedPackage(root.packageName?.toString())) return false
         for (id in ids) {
             val nodes = root.findAccessibilityNodeInfosByViewId(id) ?: continue
@@ -127,7 +137,7 @@ class VaaniAccessibilityService : AccessibilityService() {
      * [matchText] / [matchDesc] choose which of the two is compared.
      */
     fun clickLabel(labels: List<String>, matchText: Boolean, matchDesc: Boolean): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = frontRoot() ?: return false
         if (isProtectedPackage(root.packageName?.toString())) return false
         val wanted = labels.map { it.lowercase() }
         var found: AccessibilityNodeInfo? = null
@@ -144,6 +154,39 @@ class VaaniAccessibilityService : AccessibilityService() {
         visit(root, 0)
         val n = found ?: return false
         return clickUp(n)
+    }
+
+    /**
+     * Presses the first view whose content description contains one of [parts] (and none of [skip]).
+     * Used for YouTube's video results, whose description is a long sentence ending in "play video".
+     */
+    fun clickDescContains(parts: List<String>, skip: List<String>): Boolean {
+        val root = frontRoot() ?: return false
+        if (isProtectedPackage(root.packageName?.toString())) return false
+        val wanted = parts.map { it.lowercase() }
+        val no = skip.map { it.lowercase() }
+        var found: AccessibilityNodeInfo? = null
+        fun visit(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || found != null || depth > MAX_DEPTH) return
+            val d = n.contentDescription?.toString()?.lowercase()
+            if (d != null && wanted.any { d.contains(it) } && no.none { d.contains(it) }) {
+                found = n
+                return
+            }
+            for (i in 0 until n.childCount) visit(n.getChild(i), depth + 1)
+        }
+        visit(root, 0)
+        val n = found ?: return false
+        return clickUp(n)
+    }
+
+    fun waitAndClickDescContains(parts: List<String>, skip: List<String>, timeoutMs: Long): Boolean {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < end) {
+            if (clickDescContains(parts, skip)) return true
+            SystemClock.sleep(400)
+        }
+        return false
     }
 
     /** Waits up to [timeoutMs] for a view with one of [labels] and presses it. */

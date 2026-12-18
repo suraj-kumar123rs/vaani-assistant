@@ -64,7 +64,7 @@ object Actions {
         ctx.startActivity(i)
 
         return if (granted) {
-            Outcome("हो गया। ${c.name} को कॉल लगा दी है।", true)
+            Outcome("जी, ${c.name} को कॉल लगा दी है।", true)
         } else {
             Outcome("${c.name} का नंबर लगाने के लिए तैयार है। अब आप हरे रंग के फ़ोन वाले बटन को दबा दीजिए।", true)
         }
@@ -86,7 +86,7 @@ object Actions {
         // With the accessibility feature on, Vaani presses Send itself. Otherwise the user does.
         val svc = VaaniAccessibilityService.instance
         if (svc != null && WhatsAppAutomation.sendTyped(svc)) {
-            return Outcome("हो गया। ${c.name} को संदेश भेज दिया है।", true)
+            return Outcome("जी, ${c.name} को आपका संदेश भेज दिया है।", true)
         }
         return Outcome(
             "व्हाट्सऐप में ${c.name} की चैट खुल गई है। अब आप हरे रंग के तीर वाले बटन को दबाकर संदेश भेज दीजिए।",
@@ -139,11 +139,20 @@ object Actions {
         if (installed(ctx, YT_PKG)) i.setPackage(YT_PKG)
         ctx.startActivity(i)
 
-        return if (videoId != null) {
-            Outcome("लीजिए, $q चला दिया है।", true)
-        } else {
-            Outcome("यूट्यूब में $q ढूंढ दिया है। अब आप सबसे ऊपर वाले वीडियो को दबा दीजिए।", true)
+        if (videoId != null) return Outcome("लीजिए, $q चला दिया है। आनंद लीजिए!", true)
+
+        // No API key: with the accessibility feature on, Vaani taps the first video itself.
+        val svc = VaaniAccessibilityService.instance
+        if (svc != null && installed(ctx, YT_PKG) && svc.waitForPackage(setOf(YT_PKG), 8000)) {
+            SystemClock.sleep(1500)
+            val tapped = svc.waitAndClickDescContains(
+                listOf("play video", "वीडियो चलाएं", "वीडियो चलाएँ"),
+                listOf("sponsored", "play short", "प्रायोजित"),
+                9000
+            )
+            if (tapped) return Outcome("लीजिए, $q चला दिया है। आनंद लीजिए!", true)
         }
+        return Outcome("यूट्यूब में $q ढूंढ दिया है। अब आप सबसे ऊपर वाले वीडियो को दबा दीजिए।", true)
     }
 
     private fun firstYoutubeVideo(key: String, query: String): String? {
@@ -225,28 +234,36 @@ object Actions {
         if (question.isBlank()) return Outcome("क्या देखना है, यह मुझे समझ नहीं आया।", false)
 
         if (expectPkg != null) {
-            svc.waitForPackage(setOf(expectPkg), 10_000)
-            SystemClock.sleep(3500) // let the app load its content
+            if (!svc.waitForPackage(setOf(expectPkg), 10_000)) {
+                return Outcome(lead + "ऐप सामने नहीं आ पाया, इसलिए मैं स्क्रीन नहीं देख सकी।", false)
+            }
+            SystemClock.sleep(4000) // let the app load its content
         }
 
-        for (attempt in 0 until 3) {
+        var sawText = false
+        for (attempt in 0 until 4) {
             val pkg = svc.currentPackage()
             if (VaaniAccessibilityService.isProtectedPackage(pkg)) {
                 return Outcome("सुरक्षा के लिए इस ऐप की स्क्रीन नहीं पढ़ी जा सकती।", false)
             }
             val text = svc.screenText(6000)
-            if (text.isBlank()) {
-                SystemClock.sleep(1500)
+            if (text.length < 15) {
+                SystemClock.sleep(3000) // still loading, or the app shows pictures only
                 continue
             }
+            sawText = true
             val answer = askAboutScreen(prefs, question, text)
             if (answer != null && !answer.contains("NOT_FOUND")) return Outcome(lead + answer.trim(), true)
-            if (attempt < 2) {
+            if (attempt < 3) {
                 svc.scrollForward()
-                SystemClock.sleep(1500)
+                SystemClock.sleep(2500)
             }
         }
-        return Outcome(lead + "स्क्रीन पर मुझे यह जानकारी नहीं मिली। आप खुद देख लीजिए।", false)
+        return if (sawText) {
+            Outcome(lead + "स्क्रीन पर मुझे यह जानकारी नहीं मिली। आप खुद देख लीजिए।", false)
+        } else {
+            Outcome(lead + "इस ऐप की स्क्रीन पर मुझे लिखा हुआ कुछ पढ़ने को नहीं मिला। शायद यह जानकारी तस्वीर में है। आप खुद देख लीजिए।", false)
+        }
     }
 
     private fun askAboutScreen(prefs: Prefs, question: String, screenText: String): String? {
@@ -283,7 +300,7 @@ object Actions {
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.startActivity(i)
-        return Outcome("${spokenTime(a.hour, a.minute)} का अलार्म लगा दिया है।", true)
+        return Outcome("जी, ${spokenTime(a.hour, a.minute)} का अलार्म लगा दिया है, आप निश्चिंत रहिए।", true)
     }
 
     private fun spokenTime(h: Int, m: Int): String {

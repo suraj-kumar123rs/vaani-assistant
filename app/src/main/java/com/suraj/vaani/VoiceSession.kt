@@ -44,7 +44,7 @@ class VoiceSession(private val ctx: Context, private val ui: Ui) {
         private const val NUDGE_AFTER_MS = 25_000L
 
         private const val MAX_TURNS = 80
-        private const val FOLLOW_UP = "और कुछ करना है, या मैं जाऊँ?"
+        private const val FOLLOW_UP = "और कुछ चाहिए आपको? बताइए, मैं यहीं हूँ। या मैं जाऊँ?"
         private const val BYE = "ठीक है। जब ज़रूरत हो, बुला लीजिए।"
     }
 

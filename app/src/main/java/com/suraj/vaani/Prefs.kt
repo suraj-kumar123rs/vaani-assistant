@@ -52,7 +52,6 @@ class Prefs(context: Context) {
             NamePreset("Vaani", true),
             NamePreset("Jarvis", false),
             NamePreset("Suraj", false),
-            NamePreset("Laxmi", true),
             NamePreset("Mitra", false),
             NamePreset("Sakhi", true),
         )
