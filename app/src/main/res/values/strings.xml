@@ -5,6 +5,7 @@
     <string name="about_title">About</string>
     <string name="widget_desc">Vaani ko bulane ke liye dabaiye</string>
     <string name="mic_desc">बोलने के लिए माइक दबाइए</string>
+    <string name="a11y_desc">Vaani ko ek baar mein WhatsApp ka Send dabane, WhatsApp call lagane aur screen padhkar jawab dene deta hai. Ye sirf tab kaam karta hai jab aap Vaani se kuch karne ko kehte hain. Bank aur UPI apps band rehte hain.</string>
     <string name="dev_name">Suraj Kumar</string>
     <string name="dev_email">surajkumar805122@gmail.com</string>
 </resources>

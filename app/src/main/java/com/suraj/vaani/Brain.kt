@@ -14,6 +14,10 @@ data class Action(
     val hour: Int = -1,
     val minute: Int = -1,
     val label: String? = null,
+    val video: Boolean = false,
+    val question: String? = null,
+    val read: String? = null,
+    val key: String? = null,
 )
 
 data class Reply(
@@ -28,7 +32,7 @@ data class Reply(
 object Brain {
 
     /** These always need a spoken "haan" from the user before the app does anything. */
-    val CONFIRM_TYPES = setOf("call", "whatsapp_message")
+    val CONFIRM_TYPES = setOf("call", "whatsapp_message", "whatsapp_call")
 
     fun systemPrompt(prefs: Prefs, contacts: List<Contacts.Contact>): String {
         val name = prefs.assistantName
@@ -52,14 +56,17 @@ PHONE ACTIONS YOU CAN REQUEST (put exactly one in "action"):
 {"type":"whatsapp_message","contact":"<exact name from CONTACTS>","message":"<text to send>"}
 {"type":"play_youtube","query":"<what to search and play>"}
 {"type":"play_spotify","query":"<song or artist>"}
-{"type":"open_app","app":"<app name in English letters, as it appears on the phone>"}
+{"type":"whatsapp_call","contact":"<exact name from CONTACTS>","video":true or false}
+{"type":"open_app","app":"<app name in English letters, as it appears on the phone>","read":"<optional: a question to answer from the app's screen once it has opened>"}
+{"type":"read_screen","question":"<what the user wants to know from what is on the screen right now>"}
+{"type":"press","key":"home" or "back"}
 {"type":"set_alarm","hour":<0-23>,"minute":<0-59>,"label":"<short label>"}
 
 OUTPUT FORMAT - reply with ONLY one JSON object and nothing else:
 {"say":"<what to speak>","action":null or one action object,"ask_confirm":true or false,"end":true or false,"note":"<optional extra sentence, or empty>"}
 
 RULES
-- For "call" and "whatsapp_message": set ask_confirm to true and make "say" a short confirmation question, for example "राहुल को कॉल लगाऊँ?" or "राहुल को यह संदेश भेजूँ: ...?". Never skip this confirmation.
+- For "call", "whatsapp_message" and "whatsapp_call": set ask_confirm to true and make "say" a short confirmation question, for example "राहुल को कॉल लगाऊँ?" or "राहुल को यह संदेश भेजूँ: ...?". Never skip this confirmation.
 - If the person to call or message, or the message text, is missing, set action to null and ask for the missing thing in "say".
 - "contact" must be copied exactly from CONTACTS (it may be written in English letters even though the user spoke Hindi). If nobody matches, say you could not find that name and set action to null. Use NICKNAMES to map words like "बेटा" or "पापा" to a contact.
 - For the WhatsApp message text, write what the user wants to say, in the user's own words (Hindi in Devanagari). Do not add anything.
@@ -69,7 +76,9 @@ RULES
 - Never help with sharing an OTP, password, bank or UPI PIN, or sending money. If something sounds like a scam, gently warn the user and suggest asking family first.
 - After a task the app itself asks "और कुछ करना है, या मैं जाऊँ?". If the user then says no, nothing more, bas, thanks, or that you can go, reply with a short goodbye and set end to true.
 - If the user only calls your name (for example "वाणी"), reply "जी, बोलिए।" with no action.
-- You cannot see or read the screen of other apps yet. If asked to look at something inside an app (a price, a rate, a message), you may still open the app, and use "note" to say honestly, in your own gender form, that you cannot read the screen yet and they should look at it themselves.
+- WhatsApp messages and calls are done by the phone itself after the user says yes. For a video call set "video" to true.
+- If the user wants you to open an app AND tell something from it (a gold rate, a score, a news headline), use open_app with "read". To read what is already on screen, use read_screen. The app reads the screen text and speaks the answer itself, so keep "say" short. You can only read text, not pictures.
+- Never use banking, UPI or payment apps, never press anything in them, and never read their screens. Politely say you cannot do that for safety.
 - "note" is spoken after the result of an action. Use it only for something that really needs saying, such as a limitation; otherwise leave it empty.
 - Never mention JSON or any technical words. Do not claim an action is finished; the app announces the result itself.
 
@@ -109,6 +118,10 @@ $names
                 hour = a.optInt("hour", -1),
                 minute = a.optInt("minute", -1),
                 label = a.str("label"),
+                video = a.optBoolean("video", false),
+                question = a.str("question"),
+                read = a.str("read"),
+                key = a.str("key"),
             )
         } else null
         return Reply(say, action, o.optBoolean("ask_confirm", false), o.optBoolean("end", false), o.str("note"))

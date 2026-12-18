@@ -12,7 +12,7 @@ object Gemini {
 
     class GeminiException(val code: Int, message: String) : Exception(message)
 
-    fun generate(apiKey: String, model: String, system: String, history: List<Turn>): String {
+    fun generate(apiKey: String, model: String, system: String, history: List<Turn>, json: Boolean = true): String {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
 
         val contents = JSONArray()
@@ -23,19 +23,18 @@ object Gemini {
                     .put("parts", JSONArray().put(JSONObject().put("text", t.text)))
             )
         }
+        val config = JSONObject()
+            .put("temperature", if (json) 0.5 else 0.2)
+            .put("maxOutputTokens", 1024)
+        if (json) config.put("responseMimeType", "application/json")
+
         val body = JSONObject()
             .put(
                 "systemInstruction",
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system)))
             )
             .put("contents", contents)
-            .put(
-                "generationConfig",
-                JSONObject()
-                    .put("temperature", 0.5)
-                    .put("maxOutputTokens", 1024)
-                    .put("responseMimeType", "application/json")
-            )
+            .put("generationConfig", config)
 
         val conn = url.openConnection() as HttpURLConnection
         try {

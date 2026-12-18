@@ -44,3 +44,18 @@ Settings are hidden from elders: **long-press the "Vaani" title** on the main sc
 - The Gemini and YouTube keys are stored on the phone only (not in the APK).
 - Speech recognition uses Google's online recogniser, so the phone needs internet.
 - Pressing the green **Send** button in WhatsApp is still done by the user in this version.
+
+## v1.2 — Accessibility (Step 3)
+
+Settings me "Accessibility chalu karo" dabaiye aur Vaani ko ON kijiye. Android 13+ par pehle
+App info > upar teen bindu > "Allow restricted settings" dabana padega.
+
+Isse Vaani:
+- WhatsApp message ka Send button khud dabata hai
+- WhatsApp voice / video call lagata hai (haan bolne ke baad)
+- Dusre app ki screen ka text padhkar jawab deta hai (jaise gold rate)
+
+Safety: screen sirf tab padhi jaati hai jab aap kehte hain. Bank / UPI / wallet apps band hain.
+WhatsApp ke button labels version ke hisaab se badal sakte hain; na mile to Vaani aapko batayegi kya dabana hai.
+
+Developer: Suraj Kumar · surajkumar805122@gmail.com

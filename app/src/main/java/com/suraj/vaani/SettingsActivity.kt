@@ -42,6 +42,7 @@ class SettingsActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var voiceInfo: TextView
     private lateinit var rateInfo: TextView
     private lateinit var rateBar: SeekBar
+    private lateinit var a11yInfo: TextView
 
     private var tts: TextToSpeech? = null
     private var voices: List<Voice> = emptyList()
@@ -215,6 +216,19 @@ class SettingsActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 1
             )
         })
+        a11yInfo = TextView(this).apply {
+            textSize = 14f
+            setTextColor(colorOf(R.color.text_soft))
+            layoutParams = lp(14)
+        }
+        col.addView(a11yInfo)
+        col.addView(button("Accessibility chalu karo (WhatsApp Send, call, screen padhna)") {
+            try {
+                startActivity(android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (_: Exception) {
+                toast("Phone Settings > Accessibility > Vaani chalu kijiye")
+            }
+        })
         col.addView(button("Overlay permission do (floating mic + dusre app ke upar kaam)") {
             try {
                 startActivity(
@@ -337,6 +351,15 @@ class SettingsActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         prefs.nicknames = nickEdit.text.toString()
         toast("Save ho gaya")
         finish()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        a11yInfo.text = if (VaaniAccessibilityService.instance != null) {
+            "Accessibility: CHALU hai"
+        } else {
+            "Accessibility: band hai. Android 13+ par pehle Phone Settings > Apps > Vaani > upar teen bindu > \"Allow restricted settings\" dabaiye, phir yahan se chalu kijiye."
+        }
     }
 
     override fun onDestroy() {

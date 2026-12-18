@@ -288,6 +288,8 @@ class VoiceSession(private val ctx: Context, private val ui: Ui) {
 
     private fun defaultConfirm(a: Action): String = when (a.type) {
         "call" -> "${a.contact} को कॉल लगाऊँ?"
+        "whatsapp_call" ->
+            if (a.video) "${a.contact} को व्हाट्सऐप वीडियो कॉल लगाऊँ?" else "${a.contact} को व्हाट्सऐप कॉल लगाऊँ?"
         else -> "${a.contact} को यह संदेश भेजूँ: ${a.message}?"
     }
 

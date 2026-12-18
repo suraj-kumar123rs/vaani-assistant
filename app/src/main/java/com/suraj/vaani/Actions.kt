@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.AlarmClock
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
@@ -30,9 +31,12 @@ object Actions {
             when (a.type) {
                 "call" -> call(ctx, a, contacts)
                 "whatsapp_message" -> whatsapp(ctx, a, contacts)
+                "whatsapp_call" -> whatsappCall(ctx, a, contacts)
                 "play_youtube" -> youtube(ctx, a, prefs)
                 "play_spotify" -> spotify(ctx, a)
-                "open_app" -> openApp(ctx, a)
+                "open_app" -> openApp(ctx, a, prefs)
+                "read_screen" -> readAndAnswer(prefs, a.question.orEmpty(), null, null)
+                "press" -> press(a)
                 "set_alarm" -> alarm(ctx, a)
                 else -> Outcome("माफ़ कीजिए, यह काम अभी मुझसे नहीं हो पाएगा।", false)
             }
@@ -79,11 +83,33 @@ object Actions {
         listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { installed(ctx, it) }?.let { i.setPackage(it) }
         ctx.startActivity(i)
 
-        // Step 3 (AccessibilityService) will press Send automatically. Until then the user presses it.
+        // With the accessibility feature on, Vaani presses Send itself. Otherwise the user does.
+        val svc = VaaniAccessibilityService.instance
+        if (svc != null && WhatsAppAutomation.sendTyped(svc)) {
+            return Outcome("हो गया। ${c.name} को संदेश भेज दिया है।", true)
+        }
         return Outcome(
             "व्हाट्सऐप में ${c.name} की चैट खुल गई है। अब आप हरे रंग के तीर वाले बटन को दबाकर संदेश भेज दीजिए।",
             true
         )
+    }
+
+    private fun whatsappCall(ctx: Context, a: Action, contacts: List<Contacts.Contact>): Outcome {
+        val c = Contacts.find(contacts, a.contact)
+            ?: return Outcome("माफ़ कीजिए, ${a.contact ?: "यह नाम"} मुझे संपर्कों में नहीं मिला।", false)
+
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${waNumber(c.number)}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { installed(ctx, it) }?.let { i.setPackage(it) }
+        ctx.startActivity(i)
+
+        val svc = VaaniAccessibilityService.instance
+        if (svc != null && WhatsAppAutomation.startCall(svc, a.video)) {
+            val kind = if (a.video) "वीडियो कॉल" else "कॉल"
+            return Outcome("हो गया। ${c.name} को व्हाट्सऐप $kind लगा दी है।", true)
+        }
+        val hint = if (a.video) "ऊपर कैमरे वाले बटन को दबाइए।" else "ऊपर फ़ोन वाले बटन को दबाइए।"
+        return Outcome("व्हाट्सऐप में ${c.name} की चैट खुल गई है। $hint", true)
     }
 
     /** wa.me wants digits only, with country code. Assumes India (91) for 10-digit numbers. */
@@ -161,7 +187,7 @@ object Actions {
 
     // ------------------------------------------------------------- open app
 
-    private fun openApp(ctx: Context, a: Action): Outcome {
+    private fun openApp(ctx: Context, a: Action, prefs: Prefs): Outcome {
         val wanted = a.app?.trim()?.lowercase().orEmpty()
         if (wanted.isEmpty()) return Outcome("कौन सा ऐप खोलना है, यह मुझे समझ नहीं आया।", false)
 
@@ -175,7 +201,73 @@ object Actions {
         val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
             ?: return Outcome("माफ़ कीजिए, ${a.app} नहीं खुल पाया।", false)
         ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+        val question = a.read
+        if (!question.isNullOrBlank()) {
+            return readAndAnswer(prefs, question, match.activityInfo.packageName, "${a.app} खोल दिया है।")
+        }
         return Outcome("${a.app} खोल दिया है।", true)
+    }
+
+    // ---------------------------------------------------------- read screen
+
+    /**
+     * Reads the text on screen and answers [question] from it using Gemini. If the answer is not
+     * visible it scrolls down a little and tries again (up to 3 looks).
+     * [expectPkg]: wait for this app to come to the front first. [opened]: spoken before the answer.
+     */
+    private fun readAndAnswer(prefs: Prefs, question: String, expectPkg: String?, opened: String?): Outcome {
+        val lead = if (opened != null) "$opened " else ""
+        val svc = VaaniAccessibilityService.instance
+            ?: return Outcome(
+                lead + "स्क्रीन पढ़ने के लिए Vaani की एक्सेसिबिलिटी सुविधा चालू करनी होगी।", false
+            )
+        if (question.isBlank()) return Outcome("क्या देखना है, यह मुझे समझ नहीं आया।", false)
+
+        if (expectPkg != null) {
+            svc.waitForPackage(setOf(expectPkg), 10_000)
+            SystemClock.sleep(3500) // let the app load its content
+        }
+
+        for (attempt in 0 until 3) {
+            val pkg = svc.currentPackage()
+            if (VaaniAccessibilityService.isProtectedPackage(pkg)) {
+                return Outcome("सुरक्षा के लिए इस ऐप की स्क्रीन नहीं पढ़ी जा सकती।", false)
+            }
+            val text = svc.screenText(6000)
+            if (text.isBlank()) {
+                SystemClock.sleep(1500)
+                continue
+            }
+            val answer = askAboutScreen(prefs, question, text)
+            if (answer != null && !answer.contains("NOT_FOUND")) return Outcome(lead + answer.trim(), true)
+            if (attempt < 2) {
+                svc.scrollForward()
+                SystemClock.sleep(1500)
+            }
+        }
+        return Outcome(lead + "स्क्रीन पर मुझे यह जानकारी नहीं मिली। आप खुद देख लीजिए।", false)
+    }
+
+    private fun askAboutScreen(prefs: Prefs, question: String, screenText: String): String? {
+        return try {
+            val system = "You answer a question about what is shown on an Android phone screen. " +
+                "You are given the visible text of the screen. Answer in one or two short sentences of " +
+                "simple, respectful Hindi in Devanagari script, using only that text. Give exact numbers " +
+                "with their units (write currency like \"रुपये\"). Do not use first-person verbs. " +
+                "If the answer is not in the text, reply with exactly: NOT_FOUND"
+            val user = "QUESTION: $question\n\nSCREEN TEXT:\n$screenText"
+            Gemini.generate(prefs.geminiKey, prefs.model, system, listOf(Gemini.Turn("user", user)), json = false)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun press(a: Action): Outcome {
+        val svc = VaaniAccessibilityService.instance
+            ?: return Outcome("इसके लिए Vaani की एक्सेसिबिलिटी सुविधा चालू करनी होगी।", false)
+        val ok = svc.press(a.key.orEmpty())
+        return if (ok) Outcome("ठीक है।", true) else Outcome("माफ़ कीजिए, यह नहीं हो पाया।", false)
     }
 
     // ---------------------------------------------------------------- alarm
