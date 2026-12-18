@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vaani_primary">#1E3A8A</color>
+    <color name="vaani_mid">#0891B2</color>
+    <color name="vaani_accent">#14B8A6</color>
+    <color name="vaani_gold">#FFC145</color>
+    <color name="bg_warm">#FFF8F1</color>
+    <color name="text_main">#1F1530</color>
+    <color name="text_soft">#6B6378</color>
+    <color name="white">#FFFFFF</color>
+</resources>
