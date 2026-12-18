@@ -2,7 +2,9 @@ package com.suraj.vaani
 
 import android.Manifest
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import android.text.InputType
@@ -201,16 +203,29 @@ class SettingsActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         col.addView(nickEdit)
 
         // --- permissions, about, save
-        col.addView(button("Permissions do (mic, contacts, call)") {
+        col.addView(button("Permissions do (mic, contacts, call, notification)") {
             ActivityCompat.requestPermissions(
                 this,
                 arrayOf(
                     Manifest.permission.RECORD_AUDIO,
                     Manifest.permission.READ_CONTACTS,
                     Manifest.permission.CALL_PHONE,
+                    Manifest.permission.POST_NOTIFICATIONS,
                 ),
                 1
             )
+        })
+        col.addView(button("Overlay permission do (floating mic + dusre app ke upar kaam)") {
+            try {
+                startActivity(
+                    android.content.Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: Exception) {
+                toast("Phone Settings > Apps > Vaani > Display over other apps mein allow kijiye")
+            }
         })
         col.addView(button("About developer") {
             startActivity(android.content.Intent(this, AboutActivity::class.java))

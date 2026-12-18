@@ -15,6 +15,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 
+/**
+ * The screen only shows what is happening and has the big mic button.
+ * The conversation itself runs in VaaniService, so it keeps going when another app is in front.
+ */
 class MainActivity : AppCompatActivity(), VoiceSession.Ui {
 
     companion object {
@@ -22,7 +26,6 @@ class MainActivity : AppCompatActivity(), VoiceSession.Ui {
         const val ACTION_LISTEN = "com.suraj.vaani.LISTEN"
     }
 
-    private lateinit var session: VoiceSession
     private lateinit var titleView: TextView
     private lateinit var status: TextView
     private lateinit var userText: TextView
@@ -39,7 +42,7 @@ class MainActivity : AppCompatActivity(), VoiceSession.Ui {
             if (startAfterPermission) {
                 startAfterPermission = false
                 if (hasMic()) {
-                    session.start()
+                    startSession()
                 } else {
                     status.text = "माइक की इजाज़त चाहिए"
                     replyText.text = "कृपया फ़ोन की सेटिंग में Vaani को माइक की इजाज़त दीजिए।"
@@ -60,10 +63,8 @@ class MainActivity : AppCompatActivity(), VoiceSession.Ui {
         micButton = findViewById(R.id.micButton)
         ring = findViewById(R.id.ring)
 
-        session = VoiceSession(this, this)
-
         micButton.setOnClickListener {
-            if (session.isActive) session.stop() else begin()
+            if (SessionBridge.active) stopSession() else begin()
         }
         // Hidden on purpose: elders should not see settings. Long-press the title.
         titleView.setOnLongClickListener {
@@ -88,10 +89,30 @@ class MainActivity : AppCompatActivity(), VoiceSession.Ui {
         handleIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Show whatever the service is doing right now.
+        SessionBridge.listener = this
+        onState(SessionBridge.state)
+        onUserText(SessionBridge.userText)
+        onReplyText(SessionBridge.replyText)
+        onDebug(SessionBridge.debug)
+    }
+
+    override fun onStop() {
+        if (SessionBridge.listener === this) SessionBridge.listener = null
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        stopPulse()
+        super.onDestroy()
+    }
+
     private fun handleIntent(i: Intent?) {
         if (i?.action == ACTION_LISTEN) {
-            setIntent(Intent(this, MainActivity::class.java)) // so a rotation/recreate does not restart it
-            begin()
+            setIntent(Intent(this, MainActivity::class.java)) // so a recreate does not restart it
+            if (!SessionBridge.active) begin()
         }
     }
 
@@ -100,7 +121,7 @@ class MainActivity : AppCompatActivity(), VoiceSession.Ui {
 
     private fun begin() {
         if (hasMic()) {
-            session.start()
+            startSession()
         } else {
             startAfterPermission = true
             permissionLauncher.launch(
@@ -108,20 +129,19 @@ class MainActivity : AppCompatActivity(), VoiceSession.Ui {
                     Manifest.permission.RECORD_AUDIO,
                     Manifest.permission.READ_CONTACTS,
                     Manifest.permission.CALL_PHONE,
+                    Manifest.permission.POST_NOTIFICATIONS,
                 )
             )
         }
     }
 
-    override fun onStop() {
-        super.onStop()
-        session.pause()
+    private fun startSession() {
+        val i = Intent(this, VaaniService::class.java).setAction(VaaniService.ACTION_START)
+        ContextCompat.startForegroundService(this, i)
     }
 
-    override fun onDestroy() {
-        stopPulse()
-        session.destroy()
-        super.onDestroy()
+    private fun stopSession() {
+        startService(Intent(this, VaaniService::class.java).setAction(VaaniService.ACTION_STOP))
     }
 
     // ------------------------------------------------------ VoiceSession.Ui

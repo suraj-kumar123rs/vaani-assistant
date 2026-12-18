@@ -21,6 +21,7 @@ data class Reply(
     val action: Action?,
     val askConfirm: Boolean,
     val end: Boolean,
+    val note: String? = null,
 )
 
 /** Builds the system prompt and parses the model's JSON answer. */
@@ -55,7 +56,7 @@ PHONE ACTIONS YOU CAN REQUEST (put exactly one in "action"):
 {"type":"set_alarm","hour":<0-23>,"minute":<0-59>,"label":"<short label>"}
 
 OUTPUT FORMAT - reply with ONLY one JSON object and nothing else:
-{"say":"<what to speak>","action":null or one action object,"ask_confirm":true or false,"end":true or false}
+{"say":"<what to speak>","action":null or one action object,"ask_confirm":true or false,"end":true or false,"note":"<optional extra sentence, or empty>"}
 
 RULES
 - For "call" and "whatsapp_message": set ask_confirm to true and make "say" a short confirmation question, for example "राहुल को कॉल लगाऊँ?" or "राहुल को यह संदेश भेजूँ: ...?". Never skip this confirmation.
@@ -66,6 +67,10 @@ RULES
 - When the user wants to stop, or says thanks or goodbye, set end to true.
 - If asked for something you cannot do (WhatsApp calls, payments, banking, reading private messages), politely say you cannot do that yet.
 - Never help with sharing an OTP, password, bank or UPI PIN, or sending money. If something sounds like a scam, gently warn the user and suggest asking family first.
+- After a task the app itself asks "और कुछ करना है, या मैं जाऊँ?". If the user then says no, nothing more, bas, thanks, or that you can go, reply with a short goodbye and set end to true.
+- If the user only calls your name (for example "वाणी"), reply "जी, बोलिए।" with no action.
+- You cannot see or read the screen of other apps yet. If asked to look at something inside an app (a price, a rate, a message), you may still open the app, and use "note" to say honestly, in your own gender form, that you cannot read the screen yet and they should look at it themselves.
+- "note" is spoken after the result of an action. Use it only for something that really needs saying, such as a limitation; otherwise leave it empty.
 - Never mention JSON or any technical words. Do not claim an action is finished; the app announces the result itself.
 
 CURRENT TIME: $time
@@ -106,7 +111,7 @@ $names
                 label = a.str("label"),
             )
         } else null
-        return Reply(say, action, o.optBoolean("ask_confirm", false), o.optBoolean("end", false))
+        return Reply(say, action, o.optBoolean("ask_confirm", false), o.optBoolean("end", false), o.str("note"))
     }
 
     /** JSON null / missing / blank -> Kotlin null (Android's optString returns the text "null"). */

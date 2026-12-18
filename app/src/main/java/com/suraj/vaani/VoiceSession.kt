@@ -1,24 +1,26 @@
 package com.suraj.vaani
 
-import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * One conversation: listen -> think (Gemini) -> confirm -> act -> tell the result.
- * Everything except the network/action work runs on the main thread.
- * There is no background service: a session lives only while the screen is open.
+ * One conversation: listen -> think (Gemini) -> confirm -> act -> tell the result -> ask "anything else?".
+ * It stays open for a few minutes after the last thing the user said, then ends by itself.
+ * Lives inside VaaniService. Everything except the network/action work runs on the main thread.
  */
-class VoiceSession(private val activity: Activity, private val ui: Ui) {
+class VoiceSession(private val ctx: Context, private val ui: Ui) {
 
     enum class State { IDLE, LISTENING, THINKING, SPEAKING }
 
@@ -31,8 +33,23 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
         fun onDebug(text: String)
     }
 
+    companion object {
+        /** If the user never says anything after opening Vaani. */
+        private const val FIRST_WINDOW_MS = 20_000L
+
+        /** After the last thing the user said or did, Vaani keeps listening this long. */
+        private const val ACTIVE_WINDOW_MS = 180_000L
+
+        /** Say "I am here" once if it has been quiet this long. */
+        private const val NUDGE_AFTER_MS = 25_000L
+
+        private const val MAX_TURNS = 80
+        private const val FOLLOW_UP = "और कुछ करना है, या मैं जाऊँ?"
+        private const val BYE = "ठीक है। जब ज़रूरत हो, बुला लीजिए।"
+    }
+
     private val main = Handler(Looper.getMainLooper())
-    private val prefs = Prefs(activity)
+    private val prefs = Prefs(ctx)
     private val worker = Executors.newSingleThreadExecutor()
 
     private var tts: TextToSpeech? = null
@@ -46,38 +63,36 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
 
     private val history = mutableListOf<Gemini.Turn>()
     private var pending: Action? = null
+    private var pendingNote: String? = null
 
     @Volatile
     private var contacts: List<Contacts.Contact> = emptyList()
 
     private var gen = 0
-    private var silentTurns = 0
     private var busyRetries = 0
     private var turns = 0
+    private var lastActivity = 0L
+    private var nudged = false
+    private var askedMore = false
 
     var isActive = false
         private set
-
-    /** True once an action has been launched: we must finish speaking even if our screen goes away. */
-    private var acting = false
 
     var state: State = State.IDLE
         private set
 
     init {
-        tts = TextToSpeech(activity.applicationContext) { status ->
+        tts = TextToSpeech(ctx.applicationContext) { status ->
             main.post {
                 if (status == TextToSpeech.SUCCESS) {
                     configureTts()
                     ttsReady = true
-                    afterTtsReady?.invoke()
-                    afterTtsReady = null
                 } else {
                     ttsFailed = true
                     ui.onDebug("Text-to-speech engine start nahi hua")
-                    afterTtsReady?.invoke()
-                    afterTtsReady = null
                 }
+                afterTtsReady?.invoke()
+                afterTtsReady = null
             }
         }
     }
@@ -90,10 +105,12 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
         gen++
         history.clear()
         pending = null
-        silentTurns = 0
+        pendingNote = null
         busyRetries = 0
         turns = 0
-        acting = false
+        nudged = false
+        askedMore = false
+        lastActivity = SystemClock.elapsedRealtime()
         ui.onUserText("")
         ui.onReplyText("")
         ui.onDebug("")
@@ -103,19 +120,14 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
             speakAndFinish("अभी सेटिंग पूरी नहीं हुई है।")
             return
         }
-        worker.execute { contacts = Contacts.load(activity) }
+        worker.execute { contacts = Contacts.load(ctx) }
         speak("जी, बोलिए।") { listenSoon() }
     }
 
-    /** User tapped the mic while a session is running. */
+    /** User tapped stop (mic button, bubble or notification). */
     fun stop() {
         stopInternal()
         setState(State.IDLE)
-    }
-
-    /** Screen went away. Keep going only if we are just announcing the result of an action. */
-    fun pause() {
-        if (!acting) stop()
     }
 
     fun destroy() {
@@ -129,43 +141,75 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
 
     // ----------------------------------------------------------------- flow
 
+    private fun touch() {
+        lastActivity = SystemClock.elapsedRealtime()
+        nudged = false
+    }
+
     private fun handleUser(text: String) {
-        silentTurns = 0
+        touch()
         ui.onUserText(text)
         turns++
 
+        if (askedMore) {
+            askedMore = false
+            val yn = YesNo.parse(text)
+            if (yn == YesNo.Answer.NO || isGoodbye(text)) {
+                speakAndFinish(BYE)
+                return
+            }
+            if (yn == YesNo.Answer.YES) {
+                speak("जी, बताइए।") { listenSoon() }
+                return
+            }
+        }
+
         val p = pending
         if (p != null) {
+            val note = pendingNote
             pending = null
+            pendingNote = null
             when (YesNo.parse(text)) {
                 YesNo.Answer.YES -> {
-                    runAction(p)
+                    runAction(p, note, text)
                     return
                 }
                 YesNo.Answer.NO -> {
                     history.add(Gemini.Turn("user", text))
-                    history.add(
-                        Gemini.Turn(
-                            "model",
-                            "{\"say\":\"ठीक है, रहने देते हैं।\",\"action\":null,\"ask_confirm\":false,\"end\":false}"
-                        )
-                    )
-                    speak("ठीक है, रहने देते हैं। और कुछ बताइए?") { listenSoon() }
+                    history.add(Gemini.Turn("model", replyJson("ठीक है, रहने देते हैं।")))
+                    speak("ठीक है, रहने देते हैं। और कुछ बताइए?") { touch(); listenSoon() }
                     return
                 }
                 YesNo.Answer.UNKNOWN -> { /* let the AI handle it as a normal sentence */ }
             }
         }
 
-        if (turns > 12) {
-            speakAndFinish("अब आराम करते हैं। जब ज़रूरत हो, माइक दबा दीजिए।")
+        if (turns > MAX_TURNS) {
+            speakAndFinish("अब आराम करते हैं। जब ज़रूरत हो, बुला लीजिए।")
             return
         }
         askModel(text)
     }
 
+    private fun isGoodbye(text: String): Boolean {
+        val t = text.lowercase()
+        if (listOf("कुछ नहीं", "kuch nahi", "kuch nahin", "जा सकते", "जा सकती", "जा सकत").any { t.contains(it) }) return true
+        val words = setOf(
+            "bas", "बस", "jao", "जाओ", "jaiye", "जाइए", "bye", "बाय", "thanks", "thankyou",
+            "धन्यवाद", "शुक्रिया", "आराम"
+        )
+        return t.split(Regex("[\\s,.!?।\"']+")).any { it in words }
+    }
+
+    private fun replyJson(say: String): String =
+        JSONObject().put("say", say).put("action", JSONObject.NULL)
+            .put("ask_confirm", false).put("end", false).toString()
+
     private fun askModel(text: String) {
         history.add(Gemini.Turn("user", text))
+        while (history.size > 16) history.removeAt(0)
+        while (history.isNotEmpty() && history[0].role != "user") history.removeAt(0)
+
         setState(State.THINKING)
         val myGen = gen
         val key = prefs.geminiKey
@@ -183,9 +227,16 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
         }
     }
 
+    private fun dropLastUserTurn() {
+        if (history.isNotEmpty() && history[history.lastIndex].role == "user") {
+            history.removeAt(history.lastIndex)
+        }
+    }
+
     private fun onModelResult(result: Result<String>) {
         val err = result.exceptionOrNull()
         if (err != null) {
+            dropLastUserTurn()
             ui.onDebug("Gemini: ${err.message}")
             val say = when {
                 err is Gemini.GeminiException && err.code in listOf(400, 401, 403, 404) ->
@@ -193,7 +244,11 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
                 err is java.io.IOException -> "इंटरनेट नहीं चल रहा है। थोड़ी देर बाद फिर से कोशिश कीजिए।"
                 else -> "माफ़ कीजिए, अभी जवाब नहीं मिल पाया। फिर से कोशिश कीजिए।"
             }
-            speakAndFinish(say)
+            if (err is Gemini.GeminiException && err.code in listOf(400, 401, 403, 404)) {
+                speakAndFinish(say)
+            } else {
+                speak(say) { touch(); listenSoon() }
+            }
             return
         }
 
@@ -201,6 +256,7 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
         val reply = try {
             Brain.parse(cleaned)
         } catch (e: Exception) {
+            dropLastUserTurn()
             ui.onDebug("Jawab samajh nahi aaya: " + cleaned.take(200))
             speak("माफ़ कीजिए, बात ठीक से समझ नहीं आई। कृपया फिर से बोलिए।") { listenSoon() }
             return
@@ -217,16 +273,17 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
                     return
                 }
                 pending = action
+                pendingNote = reply.note
                 val question = if (reply.askConfirm && reply.say.isNotBlank()) reply.say else defaultConfirm(action)
                 speak(question) { listenSoon() }
                 return
             }
-            runAction(action)
+            runAction(action, reply.note, null)
             return
         }
 
         val say = reply.say.ifBlank { "जी?" }
-        if (reply.end) speakAndFinish(say) else speak(say) { listenSoon() }
+        if (reply.end) speakAndFinish(say) else speak(say) { touch(); listenSoon() }
     }
 
     private fun defaultConfirm(a: Action): String = when (a.type) {
@@ -234,30 +291,41 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
         else -> "${a.contact} को यह संदेश भेजूँ: ${a.message}?"
     }
 
-    private fun runAction(action: Action) {
+    /** confirmText is what the user said ("haan") when this action was waiting for a confirmation. */
+    private fun runAction(action: Action, note: String?, confirmText: String?) {
         setState(State.THINKING)
-        acting = true // from here on we keep talking even if another app comes to the front
         val myGen = gen
         worker.execute {
-            val outcome = Actions.execute(activity, action, contacts, prefs)
-            main.post { if (myGen == gen && isActive) speakAndFinish(outcome.say) }
+            val outcome = Actions.execute(ctx, action, contacts, prefs)
+            main.post {
+                if (myGen != gen || !isActive) return@post
+                if (confirmText != null) {
+                    history.add(Gemini.Turn("user", confirmText))
+                    history.add(Gemini.Turn("model", replyJson(outcome.say)))
+                }
+                touch()
+                askedMore = true
+                val spoken = listOfNotNull(outcome.say, note?.takeIf { it.isNotBlank() }, FOLLOW_UP)
+                    .joinToString(" ")
+                speak(spoken) { touch(); listenSoon() }
+            }
         }
     }
 
     // ------------------------------------------------------------ listening
 
-    private fun listenSoon() {
+    private fun listenSoon(delayMs: Long = 300) {
         val g = gen
-        main.postDelayed({ if (g == gen && isActive) listen() }, 300)
+        main.postDelayed({ if (g == gen && isActive) listen() }, delayMs)
     }
 
     private fun listen() {
-        if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
+        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
             ui.onDebug("Speech recognition nahi mila. Google app / Speech services install karein.")
             speakAndFinish("इस फ़ोन में बोलकर समझाने की सुविधा नहीं मिली।")
             return
         }
-        val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(activity).also {
+        val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(ctx).also {
             it.setRecognitionListener(listener)
             recognizer = it
         }
@@ -267,7 +335,7 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, activity.packageName)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
             // Elders speak slowly: wait a little longer before deciding they are done.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
@@ -276,12 +344,17 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
         r.startListening(i)
     }
 
+    /** Nothing was heard. Keep quietly listening until the active window is over. */
     private fun onNoSpeech() {
-        silentTurns++
-        if (silentTurns >= 3) {
-            speakAndFinish("ठीक है। जब ज़रूरत हो, माइक दबा दीजिए।")
-        } else {
-            speak("मुझे सुनाई नहीं दिया। कृपया फिर से बोलिए।") { listenSoon() }
+        val idle = SystemClock.elapsedRealtime() - lastActivity
+        val window = if (turns == 0) FIRST_WINDOW_MS else ACTIVE_WINDOW_MS
+        when {
+            idle > window -> speakAndFinish(BYE)
+            turns > 0 && !nudged && idle > NUDGE_AFTER_MS -> {
+                nudged = true
+                speak("मैं यहीं हूँ। कुछ और करना हो तो बोलिए।") { listenSoon() }
+            }
+            else -> listenSoon(600)
         }
     }
 
@@ -313,10 +386,10 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> onNoSpeech()
 
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                    if (busyRetries++ < 2) {
+                    if (busyRetries++ < 3) {
                         recognizer?.destroy()
                         recognizer = null
-                        listenSoon()
+                        listenSoon(700)
                     } else {
                         speakAndFinish("माफ़ कीजिए, अभी सुनने में दिक्कत आ रही है। थोड़ी देर बाद कोशिश कीजिए।")
                     }
@@ -334,7 +407,13 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
 
                 else -> {
                     ui.onDebug("Speech error code $error")
-                    onNoSpeech()
+                    if (busyRetries++ < 6) {
+                        recognizer?.destroy()
+                        recognizer = null
+                        listenSoon(900)
+                    } else {
+                        speakAndFinish("माफ़ कीजिए, अभी सुनने में दिक्कत आ रही है।")
+                    }
                 }
             }
         }
@@ -403,8 +482,9 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
 
     private fun finish() {
         isActive = false
-        acting = false
         pending = null
+        pendingNote = null
+        askedMore = false
         setState(State.IDLE)
     }
 
@@ -413,8 +493,9 @@ class VoiceSession(private val activity: Activity, private val ui: Ui) {
     private fun stopInternal() {
         gen++
         isActive = false
-        acting = false
         pending = null
+        pendingNote = null
+        askedMore = false
         afterTtsReady = null
         doneCallbacks.clear()
         try {
